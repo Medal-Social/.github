@@ -1,0 +1,184 @@
+name: Release notify
+
+# Reusable workflow that posts release notifications to up to three destinations:
+#   - Slack    via the "Medal Releases" Slack app + chat + @chat-adapter/slack
+#   - Google Chat via the "Medal Releases" GChat app + chat + @chat-adapter/gchat
+#   - Sanity   via @sanity/client → NextMedal's collection.changelog schema
+#
+# Consumers call this with `uses: Medal-Social/.github/.github/workflows/release-notify.yml@main`
+# on `push: prod` (or `push: main` for single-trunk repos).
+#
+# Org-level secrets required (set once by an org admin):
+#   SLACK_RELEASES_BOT_TOKEN, GCHAT_RELEASES_BOT_TOKEN,
+#   SANITY_RELEASES_TOKEN, SANITY_PROJECT_ID, SANITY_DATASET
+#
+# See https://github.com/Medal-Social/.github#release-notify for setup.
+
+on:
+  workflow_call:
+    inputs:
+      channels:
+        description: 'Comma-separated destination list (slack, gchat, sanity). Default: all three.'
+        required: false
+        default: 'slack,gchat,sanity'
+        type: string
+      slack-channel:
+        description: 'Override Slack channel (defaults to #releases).'
+        required: false
+        default: '#releases'
+        type: string
+      gchat-space:
+        description: 'Override Google Chat space name (defaults to "Releases").'
+        required: false
+        default: 'Releases'
+        type: string
+      sanity-dataset:
+        description: 'Override Sanity dataset (defaults to the SANITY_DATASET secret).'
+        required: false
+        default: ''
+        type: string
+    secrets:
+      SLACK_RELEASES_BOT_TOKEN:
+        required: false
+      GCHAT_RELEASES_BOT_TOKEN:
+        required: false
+      SANITY_RELEASES_TOKEN:
+        required: false
+      SANITY_PROJECT_ID:
+        required: false
+      SANITY_DATASET:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Build payload + dispatch to destinations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout reusable workflow scripts (Medal-Social/.github)
+        uses: actions/checkout@v4
+        with:
+          repository: Medal-Social/.github
+          path: .medal-social-github
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build canonical payload
+        id: payload
+        env:
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          AUTHOR_LG: ${{ github.event.head_commit.author.username || github.actor }}
+          AUTHOR_NM: ${{ github.event.head_commit.author.name }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+        run: |
+          set -euo pipefail
+
+          # First push to a branch — github.event.before is all-zeroes; bail.
+          if [[ "${{ github.event.before }}" == "0000000000000000000000000000000000000000" ]]; then
+            echo 'First push to this branch — no previous commit to diff against; skipping notify.'
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          prev=$(git rev-parse HEAD~1 2>/dev/null || echo "")
+          curr=$(git rev-parse HEAD)
+          if [[ -z "$prev" ]]; then
+            echo 'No previous commit found; skipping notify.'
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Skip if nothing user-facing changed (lockfile/docs/CI only).
+          changed=$(git diff --name-only "$prev" "$curr" \
+            | grep -vE '^(\.changeset/|\.github/|docs/|.*\.lock(\.yml)?$|pnpm-lock\.yaml$|README\.md$)' || true)
+          if [[ -z "$changed" ]]; then
+            echo 'No user-facing changes; skipping notify.'
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Extract release notes: prefer CHANGELOG.md diff, fall back to commit body.
+          if git diff --name-only "$prev" "$curr" | grep -q 'CHANGELOG\.md$'; then
+            summary=$(git diff "$prev" "$curr" -- '**/CHANGELOG.md' \
+              | grep -E '^\+' | grep -vE '^\+\+\+' | sed 's/^\+//' | head -40)
+          else
+            summary=$(git log -1 --format='%b' "$curr" | head -40)
+          fi
+          title=$(git log -1 --format='%s' "$curr")
+          tags=$(git tag --points-at "$curr" | jq -R . | jq -sc .)
+
+          payload=$(jq -nc \
+            --arg sv "1" \
+            --arg repo "$REPO" --arg branch "$BRANCH" \
+            --arg sha "$SHA" --arg url "$COMMIT_URL" \
+            --arg compare "https://github.com/${REPO}/compare/${prev}...${curr}" \
+            --arg author_lg "$AUTHOR_LG" --arg author_nm "$AUTHOR_NM" \
+            --arg title "$title" --arg summary "$summary" \
+            --argjson tags "$tags" \
+            '{
+              schemaVersion: $sv,
+              repo:       $repo,
+              branch:     $branch,
+              commitSha:  $sha,
+              commitUrl:  $url,
+              compareUrl: $compare,
+              shippedAt:  (now | todate),
+              author:     { login: $author_lg, name: $author_nm },
+              title:      $title,
+              summary:    $summary,
+              tags:       $tags,
+              prs:        [],
+              packages:   []
+            }')
+
+          # Compact to one line for env passing
+          {
+            echo "skip=false"
+            echo "payload<<PAYLOAD_EOF"
+            echo "$payload"
+            echo "PAYLOAD_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install adapter scripts deps
+        if: steps.payload.outputs.skip != 'true'
+        working-directory: .medal-social-github/scripts
+        run: npm install --no-audit --no-fund --silent
+
+      - name: Adapter — Slack
+        if: steps.payload.outputs.skip != 'true' && contains(inputs.channels, 'slack')
+        working-directory: .medal-social-github/scripts
+        env:
+          SLACK_RELEASES_BOT_TOKEN: ${{ secrets.SLACK_RELEASES_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ inputs.slack-channel }}
+          PAYLOAD: ${{ steps.payload.outputs.payload }}
+        run: node --experimental-strip-types notify-slack.ts || echo "::warning::Slack post failed (non-fatal)"
+
+      - name: Adapter — Google Chat
+        if: steps.payload.outputs.skip != 'true' && contains(inputs.channels, 'gchat')
+        working-directory: .medal-social-github/scripts
+        env:
+          GCHAT_RELEASES_BOT_TOKEN: ${{ secrets.GCHAT_RELEASES_BOT_TOKEN }}
+          GCHAT_SPACE: ${{ inputs.gchat-space }}
+          PAYLOAD: ${{ steps.payload.outputs.payload }}
+        run: node --experimental-strip-types notify-gchat.ts || echo "::warning::Google Chat post failed (non-fatal)"
+
+      - name: Adapter — Sanity changelog
+        if: steps.payload.outputs.skip != 'true' && contains(inputs.channels, 'sanity')
+        working-directory: .medal-social-github/scripts
+        env:
+          SANITY_RELEASES_TOKEN: ${{ secrets.SANITY_RELEASES_TOKEN }}
+          SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+          SANITY_DATASET: ${{ inputs.sanity-dataset != '' && inputs.sanity-dataset || secrets.SANITY_DATASET }}
+          PAYLOAD: ${{ steps.payload.outputs.payload }}
+        run: node --experimental-strip-types notify-sanity.ts || echo "::warning::Sanity write failed (non-fatal)"

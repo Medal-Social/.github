@@ -1,0 +1,96 @@
+name: Medal Bumper
+
+# Reusable agentic upgrade workflow modeled on Pattern B from
+# medal-customers/apps/housebets/auto-cs/.github/workflows/auto-changeset.yml.
+#
+# - daily mode: bumps infra deps (Node, vitest, biome, typescript, tsx, eslint, prettier, @types/node)
+# - weekly mode: bumps everything else
+#
+# For each candidate:
+#   1. Bump (`pnpm up <dep>@latest`)
+#   2. Install (`pnpm install`)
+#   3. Run `pnpm test && pnpm typecheck && pnpm build`
+# Green bumps → bundled into ONE PR per run. Red bumps → isolated single-dep PRs.
+# Claude (via ANTHROPIC_API_KEY) writes the PR description.
+#
+# Org-level secrets required:
+#   ANTHROPIC_API_KEY (for the agentic PR description)
+#
+# See https://github.com/Medal-Social/.github#medal-bumper for setup.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: '"daily" (infra deps only) or "weekly" (everything else)'
+        required: true
+        type: string
+      infra-deps:
+        description: 'Comma-separated dep list bumped in daily mode'
+        required: false
+        default: 'vitest,biome,@biomejs/biome,typescript,tsx,eslint,prettier,@types/node'
+        type: string
+      excluded-deps:
+        description: 'Comma-separated dep list NEVER auto-bumped (require manual review)'
+        required: false
+        default: 'react,react-dom,next,meda,@medalsocial/sdk'
+        type: string
+      base-branch:
+        description: 'Branch to open PRs against (default: dev)'
+        required: false
+        default: 'dev'
+        type: string
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    name: ${{ inputs.mode }} bumps → ${{ inputs.base-branch }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base-branch }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout reusable workflow scripts (Medal-Social/.github)
+        uses: actions/checkout@v4
+        with:
+          repository: Medal-Social/.github
+          path: .medal-social-github
+          ref: main
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Configure git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Install bumper script deps
+        working-directory: .medal-social-github/scripts
+        run: npm install --no-audit --no-fund --silent
+
+      - name: Run Medal Bumper
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          INFRA_DEPS: ${{ inputs.infra-deps }}
+          EXCLUDED_DEPS: ${{ inputs.excluded-deps }}
+          BASE_BRANCH: ${{ inputs.base-branch }}
+          REPO: ${{ github.repository }}
+        run: node --experimental-strip-types .medal-social-github/scripts/medal-bumper.ts

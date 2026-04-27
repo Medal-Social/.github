@@ -1,0 +1,56 @@
+name: (example) Consumer-side opt-in workflows
+
+# This file is NOT executed by Medal-Social/.github itself.
+# It exists as a reference for consumer repos — copy the relevant `jobs:`
+# block into your own repo's .github/workflows/ directory.
+
+on:
+  workflow_dispatch:
+    # Never auto-runs from this repo. Reference-only.
+
+jobs:
+
+  # ───── 1. Notify on prod release ────────────────────────────────────────
+  # Save as <consumer-repo>/.github/workflows/release-notify.yml:
+  #
+  #   name: Notify on prod release
+  #   on:
+  #     push:
+  #       branches: [prod]   # or [main] for single-trunk repos
+  #   permissions:
+  #     contents: read
+  #   jobs:
+  #     notify:
+  #       uses: Medal-Social/.github/.github/workflows/release-notify.yml@main
+  #       secrets: inherit
+  notify-example:
+    if: false
+    uses: Medal-Social/.github/.github/workflows/release-notify.yml@main
+    secrets: inherit
+
+  # ───── 2. Medal Bumper (daily infra + weekly app) ───────────────────────
+  # Save as <consumer-repo>/.github/workflows/medal-bumper.yml:
+  #
+  #   name: Medal Bumper
+  #   on:
+  #     schedule:
+  #       - cron: '0 6 * * *'    # daily at 06:00 UTC — infra deps
+  #       - cron: '0 6 * * 1'    # weekly Monday 06:00 UTC — app deps
+  #     workflow_dispatch:
+  #       inputs:
+  #         mode:
+  #           type: choice
+  #           options: [daily, weekly]
+  #           default: daily
+  #   jobs:
+  #     bump:
+  #       uses: Medal-Social/.github/.github/workflows/medal-bumper.yml@main
+  #       with:
+  #         mode: ${{ github.event.schedule == '0 6 * * 1' && 'weekly' || (github.event.inputs.mode || 'daily') }}
+  #       secrets: inherit
+  bumper-example:
+    if: false
+    uses: Medal-Social/.github/.github/workflows/medal-bumper.yml@main
+    with:
+      mode: daily
+    secrets: inherit
