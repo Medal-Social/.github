@@ -105,7 +105,7 @@ restrict.
 | Secret                       | Required by                       | Source                                                                               |
 |------------------------------|-----------------------------------|--------------------------------------------------------------------------------------|
 | `SLACK_RELEASES_BOT_TOKEN`   | `release-notify` (Slack adapter)  | Install the "Medal Releases" Slack app to the workspace; copy `xoxb-…` bot token.    |
-| `GCHAT_RELEASES_BOT_TOKEN`   | `release-notify` (GChat adapter)  | Service-account JSON for the "Medal Releases" Google Chat app.                       |
+| `GCHAT_RELEASES_BOT_TOKEN`   | `release-notify` (GChat adapter)  | Full service-account JSON blob for the "Medal Releases" Google Chat app (passed to `@chat-adapter/gchat` as `credentials`). Raw access tokens are not supported. |
 | `SANITY_RELEASES_TOKEN`      | `release-notify` (Sanity adapter) | NextMedal Sanity → API → Tokens → "Medal Releases (write)" with Editor scope.        |
 | `SANITY_PROJECT_ID`          | `release-notify` (Sanity adapter) | NextMedal Sanity project ID (visible in `sanity.config.ts` or the management UI).    |
 | `SANITY_DATASET`             | `release-notify` (Sanity adapter) | Production dataset name (typically `production`).                                    |

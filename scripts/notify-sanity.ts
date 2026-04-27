@@ -44,7 +44,8 @@ const client = createClient({
   projectId,
   dataset,
   token,
-  apiVersion: '2024-10-01',
+  // Match NextMedal's pinned API version (NextMedal/src/sanity/lib/project.ts).
+  apiVersion: '2025-12-23',
   useCdn: false,
 })
 
