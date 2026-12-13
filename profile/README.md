@@ -35,7 +35,6 @@
 
   | Project | Description |
   |---|---|
-  | [**Pilot**](https://github.com/Medal-Social/Pilot) | Your AI crew, ready to fly. An AI-powered agent platform for marketing automation. |
   | [**meda**](https://github.com/Medal-Social/meda) | Shared UI shell and runtime package powering the Medal Social ecosystem. |
   | [**NextMedal**](https://github.com/Medal-Social/NextMedal) | The most superior template for building your Sanity & Next.js site. |
   | [**MedalSocial-SDK**](https://github.com/Medal-Social/MedalSocial-SDK) | TypeScript SDK for integrating with the Medal Social platform. |
